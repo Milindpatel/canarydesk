@@ -1,0 +1,103 @@
+name: Release
+
+# Every push to main: run CI, build and push a tagged image (only if CI passed), then roll it
+# out to Cloud Run: deploy at 0%, smoke test, 10% canary with analysis, promote to 100% or
+# roll back. One-time Google Cloud setup is in docs/cloud-run-setup.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One rollout at a time; a newer commit waits instead of cancelling a rollout halfway.
+  group: release-production
+  cancel-in-progress: false
+
+env:
+  REGION: ${{ vars.GCP_REGION }}
+  PROJECT: ${{ vars.GCP_PROJECT }}
+  SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'canarydesk' }}
+  IMAGE_REPO: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.ARTIFACT_REPO || 'canarydesk' }}/canarydesk
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  image:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for Workload Identity Federation: no long-lived keys in GitHub
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+      tag: ${{ steps.ref.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Docker login to Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+      - name: Build and push
+        id: ref
+        run: |
+          short=$(git rev-parse --short=7 HEAD)
+          prompt=$(cat prompts/support/ACTIVE)
+          docker build --build-arg GIT_SHA="$short" \
+            -t "$IMAGE_REPO:$short" -t "$IMAGE_REPO:$short-prompt-$prompt" .
+          docker push --all-tags "$IMAGE_REPO"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE_REPO:$short")
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+          echo "tag=c-$short" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$IMAGE_REPO:$short\` ($digest)" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e .
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Canary rollout
+        # Exits non-zero (and the job fails) if the candidate was rolled back.
+        env:
+          PROVIDER: ${{ vars.CANARYDESK_PROVIDER || 'offline' }}
+        run: |
+          args=(--env CANARYDESK_PROVIDER="$PROVIDER")
+          if [ "$PROVIDER" = "claude" ]; then
+            # The key lives in Secret Manager and is mounted by Cloud Run, never stored in GitHub.
+            args+=(--secret ANTHROPIC_API_KEY=anthropic-api-key:latest)
+          fi
+          canarydesk rollout \
+            --service "$SERVICE" --region "$REGION" --project "$PROJECT" \
+            --image "${{ needs.image.outputs.image }}" \
+            --tag "${{ needs.image.outputs.tag }}" \
+            --env CANARYDESK_PROMPT_VERSION="$(cat prompts/support/ACTIVE)" \
+            "${args[@]}" \
+            --canary-percent 10 --bake-seconds 600 --max-bake-seconds 1800 \
+            --min-canary-requests 100 \
+            --report rollout.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rollout-report
+          path: rollout.json

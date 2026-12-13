@@ -1,0 +1,139 @@
+name: CI
+
+# Every pull request: lint, types, unit tests, the 50-question eval gate, Promptfoo, and a
+# container smoke test. release.yml calls this same workflow before it builds an image, so
+# nothing reaches the registry without passing it.
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Type-check
+        run: mypy
+      - name: Unit tests
+        run: pytest
+
+  eval-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install
+        run: pip install -e .
+      - name: Eval gate (active prompt, offline answerer)
+        # Fails the job if any metric is below its floor in evals/gate.toml.
+        run: |
+          canarydesk eval --gate evals/gate.toml \
+            --out reports/eval.json --markdown reports/eval.md
+      - name: Every prompt version, side by side
+        if: always()
+        run: |
+          echo "### Prompt versions" >> "$GITHUB_STEP_SUMMARY"
+          canarydesk compare-prompts | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: reports/
+
+  claude-eval:
+    # Same eval against the real model. Runs only when the repository has an API key secret,
+    # and never for pull requests from forks (they cannot read secrets).
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - name: Check for an API key
+        id: key
+        run: echo "present=${{ env.ANTHROPIC_API_KEY != '' }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.key.outputs.present == 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Eval gate (Claude)
+        if: steps.key.outputs.present == 'true'
+        run: |
+          pip install -e .
+          canarydesk eval --provider claude --gate evals/gate.toml \
+            --out reports/eval-claude.json --markdown reports/eval-claude.md
+      - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.present == 'true' && always()
+        with:
+          name: eval-report-claude
+          path: reports/
+
+  promptfoo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: pip install -e .
+      - name: Promptfoo (v1 and v2 side by side)
+        env:
+          PROMPTFOO_PYTHON: python
+          PROMPTFOO_DISABLE_TELEMETRY: "1"
+          PROMPTFOO_DISABLE_UPDATE: "1"
+          # Exit non-zero if fewer than 85% of all assertions pass.
+          PROMPTFOO_PASS_RATE_THRESHOLD: "85"
+        run: npx --yes promptfoo@0.128.0 eval -c promptfooconfig.yaml --no-cache --no-progress-bar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: promptfoo-report
+          path: reports/promptfoo.json
+
+  container:
+    # Build the image exactly as release.yml will, run it, and smoke test it over HTTP.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Build image
+        run: docker build --build-arg GIT_SHA=${{ github.sha }} -t canarydesk:ci .
+      - name: Run and smoke test
+        run: |
+          pip install -e .
+          docker run -d --name bot -p 8080:8080 canarydesk:ci
+          for i in $(seq 1 30); do curl -fs localhost:8080/healthz && break; sleep 1; done
+          canarydesk smoke --base-url http://localhost:8080 \
+            --expect-prompt-version "$(cat prompts/support/ACTIVE)"
+      - name: Container logs
+        if: failure()
+        run: docker logs bot

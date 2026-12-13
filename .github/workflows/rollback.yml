@@ -1,0 +1,41 @@
+name: Rollback
+
+# Manual escape hatch: send 100% of traffic to a revision that is already deployed.
+# Cloud Run keeps old revisions, so this takes seconds and needs no rebuild.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Cloud Run revision to restore (for example canarydesk-00042-abc)"
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-production
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Restore revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          canarydesk rollback --service "${{ vars.CLOUD_RUN_SERVICE || 'canarydesk' }}" \
+            --region "${{ vars.GCP_REGION }}" --project "${{ vars.GCP_PROJECT }}" \
+            --to-revision "$REVISION"
