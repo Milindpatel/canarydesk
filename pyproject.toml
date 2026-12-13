@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "canarydesk"
+version = "0.1.0"
+description = "A help-center support bot shipped like production software: eval gates, tagged images, 10% canary deploys and automatic rollback."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+authors = [{ name = "Milind Patel" }]
+dependencies = [
+    "anthropic>=0.75",
+    "fastapi>=0.115",
+    "httpx>=0.27",
+    "pydantic>=2.8",
+    "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+dev = ["mypy>=1.11", "pytest>=8.3", "ruff>=0.6"]
+
+[project.scripts]
+canarydesk = "canarydesk.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/canarydesk"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["canarydesk"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["uvicorn.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+markers = ["slow: starts real server processes (a few seconds)"]

@@ -1,0 +1,20 @@
+# Promptfoo runs the same 50 cases as `canarydesk eval`, through the whole bot, and gives a
+# side-by-side view of prompt versions. CI runs it on every pull request.
+#   npx promptfoo@0.128.0 eval -c promptfooconfig.yaml
+# To grade Claude instead of the offline answerer, set provider: claude (needs credentials).
+description: canarydesk support bot, prompt versions side by side
+
+prompts:
+  - "{{question}}"
+
+providers:
+  - id: file://promptfoo/provider.py
+    label: prompt-v1
+    config: { provider: offline, prompt_version: v1 }
+  - id: file://promptfoo/provider.py
+    label: prompt-v2
+    config: { provider: offline, prompt_version: v2 }
+
+tests: file://promptfoo/tests.py:generate_tests
+
+outputPath: reports/promptfoo.json
