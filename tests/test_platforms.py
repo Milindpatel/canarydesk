@@ -139,7 +139,9 @@ def test_cloud_run_errors_carry_gcloud_stderr(gcloud: Path) -> None:
 
 @pytest.mark.slow
 def test_local_rollout_end_to_end(smoke_cases: list[EvalCase], eval_cases: list[EvalCase]) -> None:
-    questions = [c.question for c in eval_cases]
+    # Answerable questions only: this test checks the rollout steps, not the statistics. With
+    # hand-off questions in the mix, a 3-second bake sees too few requests to be stable.
+    questions = [c.question for c in eval_cases if c.expect == "answer"]
     with LocalPlatform(runner="process") as plat:
         start = plat.deploy("local", {"CANARYDESK_PROMPT_VERSION": "v1"}, "v1")
         plat.set_traffic({start.name: 100})
