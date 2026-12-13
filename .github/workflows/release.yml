@@ -29,6 +29,8 @@ jobs:
 
   image:
     needs: ci
+    # Until docs/cloud-run-setup.md is done, a push to main runs CI only and skips the deploy.
+    if: vars.GCP_PROJECT != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
