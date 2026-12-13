@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packwise support (canarydesk)</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 680px; margin: 2rem auto; padding: 0 1rem; color: #1d2433; }
+  h1 { font-size: 1.3rem; margin-bottom: .2rem; }
+  .meta { color: #5c6475; font-size: .85rem; margin-bottom: 1.5rem; }
+  form { display: flex; gap: .5rem; }
+  input { flex: 1; padding: .6rem .8rem; border: 1px solid #c8cdd8; border-radius: 8px; font: inherit; }
+  button { padding: .6rem 1rem; border: 0; border-radius: 8px; background: #1f5eff; color: #fff; font: inherit; cursor: pointer; }
+  .turn { margin-top: 1.2rem; }
+  .q { font-weight: 600; }
+  .a { white-space: pre-wrap; margin-top: .3rem; }
+  .handoff { color: #8a5300; }
+  .src { font-size: .85rem; color: #5c6475; margin-top: .3rem; }
+  .src a { color: inherit; }
+</style>
+</head>
+<body>
+<h1>Packwise support</h1>
+<div class="meta" id="meta">Answers come from the sample Packwise help center.</div>
+<form id="f"><input id="q" placeholder="Ask about plans, labels, returns..." autocomplete="off" required><button>Ask</button></form>
+<div id="log"></div>
+<script>
+fetch("/version").then(r => r.json()).then(v => {
+  document.getElementById("meta").textContent =
+    `Revision ${v.revision} · prompt ${v.prompt_version} (${v.prompt_sha256}) · ${v.model}`;
+});
+document.getElementById("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("q");
+  const question = input.value.trim();
+  if (!question) return;
+  input.value = "";
+  const turn = document.createElement("div");
+  turn.className = "turn";
+  const q = document.createElement("div"); q.className = "q"; q.textContent = question;
+  const a = document.createElement("div"); a.className = "a"; a.textContent = "...";
+  turn.append(q, a);
+  document.getElementById("log").prepend(turn);
+  const res = await fetch("/v1/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) });
+  if (!res.ok) { a.textContent = `Error ${res.status}`; return; }
+  const body = await res.json();
+  a.textContent = body.answer;
+  if (body.handoff) a.classList.add("handoff");
+  if (body.citations.length) {
+    const src = document.createElement("div"); src.className = "src";
+    src.append("Sources: ");
+    body.citations.forEach((c, i) => {
+      const link = document.createElement("a"); link.href = c.url; link.textContent = `[${c.marker}] ${c.title}`;
+      if (i) src.append(" · ");
+      src.append(link);
+    });
+    turn.append(src);
+  }
+});
+</script>
+</body>
+</html>
