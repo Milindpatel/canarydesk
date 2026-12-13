@@ -1,0 +1,8 @@
+# Release gate for the support bot. CI runs the 50-question eval set on every pull request and
+# blocks the merge (and the image build) if any metric falls below its floor.
+[thresholds]
+pass_rate = 0.80          # cases that pass every check
+answer_rate = 0.85        # answerable questions that got an answer instead of a hand-off
+source_hit_rate = 0.85    # answered questions that cite an expected article
+fact_coverage = 0.80      # required facts present in the answer (mean over answerable cases)
+handoff_accuracy = 0.80   # questions that should go to a person and did

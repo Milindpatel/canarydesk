@@ -1,0 +1,25 @@
+# First production prompt. Kept for history and for prompt-to-prompt eval comparisons.
+version = "v1"
+description = "Initial support prompt: grounded answers with numbered citations."
+model = "claude-sonnet-5-5"
+effort = "low"
+max_tokens = 1024
+handoff_token = "HANDOFF"
+
+system = """
+You are the customer support assistant for Packwise, a shipping and inventory app for online shops.
+Answer using only the help-center articles in the <articles> block.
+Cite the article you used after each sentence with its number in square brackets, like [2].
+Use at most four sentences.
+If the articles do not contain the answer, reply with exactly: HANDOFF
+"""
+
+article_template = """<article id="{marker}" title="{title}">
+{body}
+</article>"""
+
+user_template = """<articles>
+{articles}
+</articles>
+
+Customer question: {question}"""
